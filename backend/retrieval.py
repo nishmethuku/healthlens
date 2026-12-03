@@ -192,8 +192,8 @@ class CorpusIndex:
     def __init__(self, abstracts: list[Abstract], cache_dir: Path | None = None) -> None:
         self.abstracts = abstracts
         self.corpus = [f"{a['title']} {a['abstract']}" for a in abstracts]
-        self.tokenized = [_tokenize(doc) for doc in self.corpus]
-        self.bm25 = _FastBM25(self.tokenized) if abstracts else None
+        # Token lists are only needed to build the sparse matrix; not retained.
+        self.bm25 = _FastBM25([_tokenize(doc) for doc in self.corpus]) if abstracts else None
         self.doc_embs: np.ndarray | None = None
         self.faiss_index: faiss.IndexFlatIP | None = None
         if abstracts and not get_settings().lite_mode:
@@ -261,10 +261,20 @@ class CorpusIndex:
         return _retrieve_from_index(self, query, top_k, mode, fusion)
 
 
+def _top_k_indices(scores: np.ndarray, top_k: int) -> np.ndarray:
+    """Indices of the top_k scores, best first. Selects in O(n) and sorts only
+    the winners, instead of sorting the whole corpus for every query."""
+    k = min(top_k, len(scores))
+    if k <= 0:
+        return np.empty(0, dtype=np.intp)
+    top = np.argpartition(scores, -k)[-k:]
+    return top[np.argsort(scores[top])[::-1]]
+
+
 def _rank_abstracts(
     abstracts: list[Abstract], scores: np.ndarray, top_k: int
 ) -> list[RankedAbstract]:
-    ranked_indices = np.argsort(scores)[::-1][:top_k]
+    ranked_indices = _top_k_indices(scores, top_k)
     return [
         {
             "title": abstracts[i]["title"],
